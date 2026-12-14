@@ -1,23 +1,19 @@
 import Exchange from '../services/exchange'
-import pako from 'pako'
 
+// OKX replaced the old OKEx v3 endpoints with the v5 API.
 class Okex extends Exchange {
   constructor(options) {
     super(options)
 
     this.id = 'okex'
-    this.types = []
-
-    this.tradeStack = []
-    this.dispatchTradesTimeout = null
+    this.types = {}
+    this.specs = {}
 
     this.endpoints = {
       PRODUCTS: [
-        'https://www.okex.com/api/spot/v3/instruments',
-        'https://www.okex.com/api/swap/v3/instruments',
-        'https://www.okex.com/api/futures/v3/instruments'
-      ],
-      TRADES: () => `https://www.okex.com/api/v1/trades.do?symbol=${this.pair}`
+        'https://www.okx.com/api/v5/public/instruments?instType=SPOT',
+        'https://www.okx.com/api/v5/public/instruments?instType=SWAP'
+      ]
     }
 
     // 2019-11-06
@@ -28,33 +24,24 @@ class Okex extends Exchange {
     }
 
     this.matchPairName = pair => {
-      let id = this.products[pair] || this.products[pair.replace(/USDT/i, 'USD')]
+      if (!this.products) {
+        return false
+      }
+
+      const id = this.products[pair]
 
       if (!id) {
-        for (let name in this.products) {
-          if (pair === this.products[name]) {
-            id = this.products[name]
-            break
-          }
-        }
+        return false
       }
 
-      if (id) {
-        if (/\d+$/.test(id)) {
-          this.types[id] = 'futures'
-        } else if (/-SWAP$/.test(id)) {
-          this.types[id] = 'swap'
-        } else {
-          this.types[id] = 'spot'
-        }
-      }
+      this.types[id] = /-SWAP$/.test(id) ? 'swap' : 'spot'
 
-      return id || false
+      return id
     }
 
     this.options = Object.assign(
       {
-        url: 'wss://real.okex.com:8443/ws/v3'
+        url: 'wss://ws.okx.com:8443/ws/v5/public'
       },
       this.options
     )
@@ -70,21 +57,20 @@ class Okex extends Exchange {
     return new Promise((resolve, reject) => {
       this.api = new WebSocket(this.getUrl())
 
-      this.api.binaryType = 'arraybuffer'
-
       this.api.onmessage = event => this.queueTrades(this.formatLiveTrades(event.data))
 
       this.api.onopen = e => {
         this.api.send(
           JSON.stringify({
             op: 'subscribe',
-            args: this.pairs.map(pair => `${this.types[pair]}/trade:${pair}`)
+            args: this.pairs.map(pair => ({ channel: 'trades', instId: pair }))
           })
         )
 
         this.keepalive = setInterval(() => {
+          // OKX expects the literal text "ping"
           this.api.send('ping')
-        }, 30000)
+        }, 25000)
 
         this.emitOpen(e)
 
@@ -115,79 +101,63 @@ class Okex extends Exchange {
     }
   }
 
-  formatLiveTrades(event) {
+  formatLiveTrades(data) {
     let json
 
     try {
-      if (event instanceof String) {
-        json = JSON.parse(event)
-      } else {
-        json = JSON.parse(pako.inflateRaw(event, { to: 'string' }))
-      }
+      json = JSON.parse(data)
     } catch (error) {
       return
     }
 
-    if (!json || !json.data || !json.data.length) {
+    if (!json || !json.arg || json.arg.channel !== 'trades' || !json.data || !json.data.length) {
       return
     }
 
     return json.data.map(trade => {
+      const price = +trade.px
+
       let size
 
-      if (typeof this.specs[trade.instrument_id] !== 'undefined') {
-        size = ((trade.size || trade.qty) * this.specs[trade.instrument_id]) / trade.price
+      if (typeof this.specs[trade.instId] !== 'undefined') {
+        // contracts -> base currency
+        size = (+trade.sz * this.specs[trade.instId]) / price
       } else {
-        size = trade.size
+        size = +trade.sz
       }
 
       return {
         exchange: this.id,
-        timestamp: +new Date(trade.timestamp),
-        price: +trade.price,
-        size: +size,
+        timestamp: +trade.ts,
+        price: price,
+        size: size,
         side: trade.side
       }
     })
   }
 
-  /* formatRecentsTrades(response) {
-    if (response && response.length) {
-      return response.map(trade => [
-        this.id,
-        trade.date_ms,
-        trade.price,
-        trade.amount,
-        trade.type === 'buy' ? 1 : 0,
-      ]);
-    }
-  } */
-
   formatProducts(response) {
     const products = {}
     const specs = {}
 
-    const types = ['spot', 'swap', 'futures']
+    response.forEach(data => {
+      if (!data || !data.data) {
+        return
+      }
 
-    response.forEach((data, index) => {
-      data.forEach(product => {
-        const pair = (
-          (product.base_currency ? product.base_currency : product.underlying_index) +
-          (types[index] === 'spot' ? product.quote_currency.replace(/usdt$/i, 'USD') : product.quote_currency)
-        ).toUpperCase() // base+quote ex: BTCUSD
+      data.data.forEach(product => {
+        if (product.state !== 'live') {
+          return
+        }
 
-        switch (types[index]) {
-          case 'spot':
-            products[pair] = product.instrument_id
-            break
-          case 'swap':
-            products[pair + '-SWAP'] = product.instrument_id
-            specs[product.instrument_id] = +product.contract_val
-            break
-          case 'futures':
-            products[pair + '-' + product.alias.toUpperCase()] = product.instrument_id
-            specs[product.instrument_id] = +product.contract_val
-            break
+        const base = product.baseCcy || product.ctValCcy
+        const quote = (product.quoteCcy || 'USD').replace(/USDT$/i, 'USD')
+
+        if (product.instType === 'SPOT') {
+          products[(base + quote).toUpperCase()] = product.instId
+        } else if (product.instType === 'SWAP') {
+          products[(base + quote).toUpperCase() + '-SWAP'] = product.instId
+          specs[product.instId] = +product.ctVal
         }
       })
     })
@@ -196,11 +166,6 @@ class Okex extends Exchange {
       products,
       specs
     }
-  }
-
-  pad(num, size) {
-    var s = '000000000' + num
-    return s.substr(s.length - size)
   }
 }
 

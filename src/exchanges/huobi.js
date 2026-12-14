@@ -15,11 +15,8 @@ class Huobi extends Exchange {
     }
 
     this.endpoints = {
-      PRODUCTS: [
-        'https://api.huobi.pro/v1/common/symbols',
-        'https://api.hbdm.com/api/v1/contract_contract_info',
-        'https://api.hbdm.com/swap-api/v1/swap_contract_info'
-      ]
+      // only the spot host sends CORS headers, the hbdm futures hosts do not
+      PRODUCTS: 'https://api.huobi.pro/v1/common/symbols'
     }
 
     // 2019-12-13
@@ -150,6 +147,11 @@ class Huobi extends Exchange {
   formatProducts(response) {
     const products = {}
     const specs = {}
+
+    // a single endpoint answers with one object, not an array of responses
+    if (!Array.isArray(response)) {
+      response = [response]
+    }
 
     const types = ['spot', 'futures', 'swap']
 

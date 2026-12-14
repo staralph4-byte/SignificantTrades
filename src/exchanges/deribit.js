@@ -7,7 +7,8 @@ class Deribit extends Exchange {
     this.id = 'deribit'
 
     this.endpoints = {
-      PRODUCTS: 'https://www.deribit.com/api/v1/public/getinstruments'
+      // v1 public API is gone, v2 is the current one
+      PRODUCTS: 'https://www.deribit.com/api/v2/public/get_instruments?currency=BTC&kind=future'
     }
 
     this.options = Object.assign(
@@ -33,13 +34,14 @@ class Deribit extends Exchange {
       this.api.onmessage = event => this.queueTrades(this.formatLiveTrades(JSON.parse(event.data)))
 
       this.api.onopen = e => {
-        this.skip = true
-
         this.api.send(
           JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
             method: 'public/subscribe',
             params: {
-              channels: ['trades.' + this.pair + '.raw']
+              // "raw" is not available without authentication, 100ms is
+              channels: this.pairs.map(pair => 'trades.' + pair + '.100ms')
             }
           })
         )
@@ -47,6 +49,8 @@ class Deribit extends Exchange {
         this.keepalive = setInterval(() => {
           this.api.send(
             JSON.stringify({
+              jsonrpc: '2.0',
+              id: 2,
               method: 'public/ping'
             })
           )
@@ -73,13 +77,15 @@ class Deribit extends Exchange {
   disconnect() {
     if (!super.disconnect()) return
 
+    clearInterval(this.keepalive)
+
     if (this.api && this.api.readyState < 2) {
       this.api.close()
     }
   }
 
   formatLiveTrades(json) {
-    if (!json.params || !json.params.data || !json.params.data.length) {
+    if (!json || !json.params || !json.params.data || !json.params.data.length) {
       return
     }
 
@@ -88,6 +94,7 @@ class Deribit extends Exchange {
         exchange: this.id,
         timestamp: +a.timestamp,
         price: +a.price,
+        // amount is quoted in USD
         size: a.amount / a.price,
         side: a.direction
       }
@@ -101,8 +108,10 @@ class Deribit extends Exchange {
   }
 
   formatProducts(data) {
-    return data.result.reduce((output, product) => {
-      output[product.settlement === 'perpetual' ? product.baseCurrency + product.currency : product.instrumentName] = product.instrumentName
+    return (data.result || []).reduce((output, product) => {
+      output[product.settlement_period === 'perpetual' ? product.base_currency + product.quote_currency : product.instrument_name] =
+        product.instrument_name
+
       return output
     }, {})
   }

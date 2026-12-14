@@ -1,5 +1,7 @@
 import Exchange from '../services/exchange'
 
+// Coinbase Exchange (ex Coinbase Pro / GDAX).
+// The old api.pro.coinbase.com host is retired, the new one is api.exchange.coinbase.com
 class Gdax extends Exchange {
   constructor(options) {
     super(options)
@@ -7,18 +9,21 @@ class Gdax extends Exchange {
     this.id = 'gdax'
 
     this.endpoints = {
-      PRODUCTS: 'https://api.pro.coinbase.com/products',
-      TRADES: () => `https://api.pro.coinbase.com/products/${this.pair}/trades`
+      PRODUCTS: 'https://api.exchange.coinbase.com/products',
+      TRADES: () => `https://api.exchange.coinbase.com/products/${this.pair}/trades`
     }
 
     this.matchPairName = pair => {
-      if (Array.isArray(this.products)) {
-        // todo: remove starting dec 12th
-        if (this.products.indexOf(pair) !== -1) {
-          return pair.substr(0, 3) + '-' + pair.substr(3, pair.length)
-        }
-      } else if (this.products && typeof this.products === 'object' && this.products[pair]) {
-        return this.products[pair]
+      if (!this.products) {
+        return false
+      }
+
+      if (typeof this.products === 'object') {
+        return this.products[pair] || false
+      }
+
+      if (Array.isArray(this.products) && this.products.indexOf(pair) !== -1) {
+        return pair.substr(0, 3) + '-' + pair.substr(3, pair.length)
       }
 
       return false
@@ -26,7 +31,7 @@ class Gdax extends Exchange {
 
     this.options = Object.assign(
       {
-        url: 'wss://ws-feed.pro.coinbase.com'
+        url: 'wss://ws-feed.exchange.coinbase.com'
       },
       this.options
     )
@@ -48,7 +53,7 @@ class Gdax extends Exchange {
         this.api.send(
           JSON.stringify({
             type: 'subscribe',
-            channels: [{ name: 'matches', product_ids: [this.pair] }]
+            channels: [{ name: 'matches', product_ids: this.pairs }]
           })
         )
 
@@ -75,8 +80,9 @@ class Gdax extends Exchange {
   }
 
   formatLiveTrades(json) {
-    if (json && json.size > 0) {
-      this.queueTrades([
+    // 'matches' side is the maker side, so the taker side is the opposite
+    if (json && json.type === 'match' && +json.size > 0) {
+      return [
         {
           exchange: this.id,
           timestamp: +new Date(json.time),
@@ -84,28 +90,21 @@ class Gdax extends Exchange {
           size: +json.size,
           side: json.side === 'buy' ? 'sell' : 'buy'
         }
-      ])
+      ]
     }
+
+    return false
   }
 
   formatProducts(data) {
     return data.reduce((products, product) => {
-      products[product.base_currency + product.quote_currency] = product.id
+      if (!product.trading_disabled && product.status === 'online') {
+        products[product.base_currency + product.quote_currency] = product.id
+      }
+
       return products
     }, {})
   }
-
-  /* formatRecentsTrades(response) {
-        if (response && response.length) {
-            return response.map(trade => [
-                this.id,
-                +new Date(trade.time),
-                +trade.price,
-                +trade.size,
-                trade.side === 'buy' ? 0 : 1,
-            ])
-        }
-    } */
 }
 
 export default Gdax

@@ -11,7 +11,8 @@ const vueEnv = process.env
 
 for (let key in vueEnv) {
   const match = key.match(/^VUE_APP_(.*)/)
-  if (match && match[1]) {
+  // ignore unset values: they reach the bundle as the text "undefined"
+  if (match && match[1] && vueEnv[key] && vueEnv[key] !== 'undefined') {
     store.commit(`app/SET_${match[1]}`, vueEnv[key])
   }
 }

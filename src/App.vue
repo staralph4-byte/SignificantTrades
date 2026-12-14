@@ -52,7 +52,7 @@
 
 <script>
 import { mapState } from 'vuex'
-import { formatPrice, formatAmount, movingAverage, countDecimals } from './utils/helpers'
+import { formatPrice, formatAmount, movingAverage, decimalsForPrice } from './utils/helpers'
 
 import socket from './services/socket'
 
@@ -241,21 +241,10 @@ export default {
     updatePrice() {
       let price = 0
       let total = 0
-      let decimals = null
-
-      const activesExchangesLength = this.actives.length
-
-      if (this.calculateOptimalPrice) {
-        decimals = []
-      }
 
       for (let exchange of socket.exchanges) {
         if (exchange.price === null) {
           continue
-        }
-
-        if (this.calculateOptimalPrice) {
-          decimals.push(countDecimals(exchange.price))
         }
 
         if (this.actives.indexOf(exchange.id) === -1) {
@@ -269,9 +258,11 @@ export default {
       if (total) {
         price = price / total
 
-        if (this.calculateOptimalPrice && total >= activesExchangesLength / 2) {
-          const optimalDecimal = Math.round(decimals.reduce((a, b) => a + b, 0) / decimals.length)
-          this.$store.commit('app/SET_OPTIMAL_DECIMAL', optimalDecimal)
+        if (this.calculateOptimalPrice) {
+          // precision follows the price size, not the number of decimals an
+          // exchange happens to send. One price is enough to know its size,
+          // a pair can be listed on many exchanges but trade on only one
+          this.$store.commit('app/SET_OPTIMAL_DECIMAL', decimalsForPrice(price))
 
           delete this.calculateOptimalPrice
         }

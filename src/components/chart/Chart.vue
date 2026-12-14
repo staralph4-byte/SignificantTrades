@@ -77,6 +77,7 @@ export default {
       'chartRefreshRate',
       'showExchangesBar',
       'timezoneOffset',
+      'decimalPrecision',
       'series'
     ]),
     availableSeries: function() {
@@ -126,26 +127,7 @@ export default {
           break
         case 'app/SET_OPTIMAL_DECIMAL':
         case 'settings/SET_DECIMAL_PRECISION':
-          // eslint-disable-next-line no-case-declarations
-          const priceFormat = { precision: mutation.payload, minMove: 1 / Math.pow(10, mutation.payload) }
-
-          chart.setSerieOption({
-            id: 'price',
-            key: 'priceFormat.precision',
-            value: priceFormat.precision
-          })
-
-          chart.setSerieOption({
-            id: 'price',
-            key: 'priceFormat.minMove',
-            value: priceFormat.minMove
-          })
-
-          if (!this.$store.state.settings.series['price']) {
-            this.$store.state.settings.series['price'] = {}
-          }
-
-          this.$store.state.settings.series['price'].priceFormat = priceFormat
+          this.applyPricePrecision(mutation.payload)
 
           break
       }
@@ -156,6 +138,11 @@ export default {
     console.log(`[chart.mounted]`)
 
     chart.createChart(this.$refs.chartContainer, this.getChartDimensions())
+
+    // the saved precision may belong to the previous product, so start from
+    // the user setting or the default until the first price is known
+    this.applyPricePrecision(this.decimalPrecision || 2)
+
     chart.setupQueue()
     this.keepAlive()
 
@@ -181,6 +168,32 @@ export default {
   },
 
   methods: {
+    /**
+     * Set the price precision of the y-axis and of the labels
+     * @param {number|string} value decimals count
+     */
+    applyPricePrecision(value) {
+      const precision = parseInt(value, 10)
+
+      if (isNaN(precision) || precision < 0) {
+        return
+      }
+
+      // the y-axis needs the same precision as the labels, otherwise every
+      // tick of a cheap pair is rounded to the same value.
+      // minMove is the real step, a low precision would round the ticks again
+      const priceFormat = { type: 'price', precision: precision, minMove: 1 / Math.pow(10, precision) }
+
+      chart.setSerieOption({ id: 'price', key: 'priceFormat', value: priceFormat })
+
+      // keep it in the store so the serie is re-created with the same format
+      if (!this.$store.state.settings.series['price']) {
+        this.$store.state.settings.series['price'] = {}
+      }
+
+      this.$store.state.settings.series['price'].priceFormat = priceFormat
+    },
+
     refreshSeriesLayout() {
       const layout = []
 

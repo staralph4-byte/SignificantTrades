@@ -2,7 +2,6 @@ import Vue from 'vue'
 import Axios from 'axios'
 
 import Kraken from '../exchanges/kraken'
-import Bitmex from '../exchanges/bitmex'
 import Huobi from '../exchanges/huobi'
 import Binance from '../exchanges/binance'
 import BinanceFutures from '../exchanges/binance-futures'
@@ -11,10 +10,8 @@ import Bitstamp from '../exchanges/bitstamp'
 import Gdax from '../exchanges/gdax'
 import Hitbtc from '../exchanges/hitbtc'
 import Okex from '../exchanges/okex'
-import Poloniex from '../exchanges/poloniex'
 import Deribit from '../exchanges/deribit'
 import Bybit from '../exchanges/bybit'
-import Ftx from '../exchanges/ftx'
 
 import store from '../store'
 import { formatAmount } from '../utils/helpers'
@@ -38,20 +35,17 @@ const emitter = new Vue({
   data() {
     return {
       exchanges: [
-        new Bitmex(),
         new Bitfinex(),
         new Binance(),
         new BinanceFutures(),
         new Bitstamp(),
         new Gdax(),
-        new Poloniex(),
         new Kraken(),
         new Okex(),
         new Deribit(),
         new Huobi(),
         new Hitbtc(),
-        new Bybit(),
-        new Ftx()
+        new Bybit()
       ]
     }
   },

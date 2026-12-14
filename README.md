@@ -64,6 +64,36 @@ and access the dist/index.html directly in the browser later without having to r
 
 5. Profit !
 
+## Repaired build (this copy)
+
+The legacy `legacy.aggr.trade` build stopped showing trades for two reasons, both fixed here:
+
+- every REST call went through `https://cors.aggr.trade/`, a proxy that is now dead. `PROXY_URL` is empty, so the app talks to the exchanges directly (they all send CORS headers).
+- several exchange connectors pointed at retired endpoints. Updated: Coinbase, Bitfinex, Bybit (v5), OKX (v5), Deribit (v2), Binance Futures. Removed: FTX (closed) and Poloniex (API blocked). HitBTC stays disabled by default.
+- Binance Futures: the combined `/stream?streams=` endpoint and `@aggTrade` now answer but send no events. The app subscribes with the `SUBSCRIBE` method to `@trade` (works) and `@forceOrder` (liquidations). If the socket stays silent for 8 seconds, it polls `fapi/v1/trades` instead, so the feed keeps running on networks that block the futures socket.
+
+The build uses relative asset paths, so the same `dist/` folder works from any folder, port or static host.
+
+### Run on Windows
+
+1. `npm install`
+2. `npm run build`
+3. double-click `start.cmd` -> opens http://127.0.0.1:8787/
+
+`start.cmd` uses Python's built-in web server. Any static server works, for example `npx serve dist`.
+
+### Host it online
+
+`dist/` is the whole app and `dist.zip` is the same folder, zipped. No server code is needed: all exchange traffic comes from the browser. Config files are included.
+
+- **Netlify** — `netlify.toml` sets the build and the publish folder. Connect the repo, or drag `dist.zip` onto https://app.netlify.com/drop for a quick deploy.
+- **Cloudflare Pages** — connect the repo, build command `npm run build`, output directory `dist`, and add the environment variable `NODE_OPTIONS=--openssl-legacy-provider`.
+- **Vercel** — `vercel.json` is ready, import the repo.
+- **GitHub Pages** — push the repo, then Settings > Pages > Source: GitHub Actions. The workflow in `.github/workflows/deploy.yml` builds and deploys `dist`. It also works from the `/<repo>/` subfolder because the assets use relative paths.
+- **Any other web server** — copy the content of `dist/` to the web root. `python -m http.server` is enough for a local test.
+
+> Node 20 or newer is needed to build. `sass` replaces `node-sass` (which does not build on modern Node). On Node 17+ webpack 4 needs `NODE_OPTIONS=--openssl-legacy-provider`.
+
 ## Configuration
 
 SignificantTrades is now using Vue Cli which allows you to configure the client using .env file.

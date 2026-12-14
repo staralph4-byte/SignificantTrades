@@ -7,12 +7,42 @@ class Bitfinex extends Exchange {
     this.id = 'bitfinex'
 
     this.endpoints = {
-      PRODUCTS: 'https://api.bitfinex.com/v1/symbols',
+      // v2 config endpoint (v1 /symbols no longer sends CORS headers)
+      PRODUCTS: 'https://api.bitfinex.com/v2/conf/pub:list:pair:exchange',
       TRADES: () => `https://api.bitfinex.com/v2/trades/t${this.pair}/hist?limit=1000`
     }
 
+    // api.bitfinex.com sends no CORS headers, so the browser usually cannot read
+    // the product list. Keep the main pairs as a fallback, the trade socket still works.
+    this.fallbackProducts = [
+      'BTCUSD',
+      'ETHUSD',
+      'SOLUSD',
+      'XRPUSD',
+      'LTCUSD',
+      'DOGEUSD',
+      'ADAUSD',
+      'BCHUSD',
+      'EOSUSD',
+      'XMRUSD',
+      'TRXUSD',
+      'AVAXUSD',
+      'LINKUSD',
+      'DOTUSD',
+      'BTCUST',
+      'ETHUST'
+    ]
+
     this.matchPairName = pair => {
-      if (this.products.indexOf(pair) !== -1) {
+      if (pair && pair.endsWith('UST')) {
+        pair = pair.slice(0, -3) + 'USD'
+      }
+
+      if (!this.products) {
+        return false
+      }
+
+      if (Array.isArray(this.products) && this.products.indexOf(pair) !== -1) {
         return pair
       }
 
@@ -39,13 +69,15 @@ class Bitfinex extends Exchange {
 
       this.api.onmessage = event => this.queueTrades(this.formatLiveTrades(JSON.parse(event.data)))
       this.api.onopen = e => {
-        this.api.send(
-          JSON.stringify({
-            event: 'subscribe',
-            channel: 'trades',
-            symbol: 't' + this.pair
-          })
-        )
+        for (let pair of this.pairs) {
+          this.api.send(
+            JSON.stringify({
+              event: 'subscribe',
+              channel: 'trades',
+              symbol: 't' + pair
+            })
+          )
+        }
 
         this.emitOpen(e)
 
@@ -84,22 +116,25 @@ class Bitfinex extends Exchange {
     ]
   }
 
-  /* formatRecentsTrades(response) {
-        if (!response || !response.length) {
-            return;
-        }
+  fetchProducts() {
+    return super.fetchProducts().then(products => {
+      if (!products || (Array.isArray(products) && !products.length)) {
+        console.log(`[${this.id}] product list blocked, using the fallback pairs`)
 
-        return response.map(trade => [
-            this.id,
-            trade[1],
-            trade[3],
-            Math.abs(trade[2]),
-            trade[2] > 0 ? 1 : 0,
-        ]);
-    } */
+        this.products = this.fallbackProducts.slice()
+
+        this.indexProducts()
+      }
+
+      return this.products
+    })
+  }
 
   formatProducts(data) {
-    return data.map(a => a.toUpperCase())
+    // response is [[ "BTC:USD", "BTC:UST", ... ]]
+    const list = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : data
+
+    return list.filter(a => typeof a === 'string').map(a => a.replace(':', '').toUpperCase())
   }
 }
 

@@ -51,9 +51,20 @@ export function formatAmount(amount, decimals) {
   }
 }
 
-export function countDecimals(value) {
-  if (Math.floor(value) === value) return 0
-  return value.toString().split('.')[1].length || 0
+/**
+ * Decimals needed to read a price with enough detail.
+ * Keeps about 4 significant digits: 47320.12 / 0.0789 / 0.00001234
+ * @param {number} price
+ * @returns {number}
+ */
+export function decimalsForPrice(price) {
+  price = Math.abs(+price)
+
+  if (!isFinite(price) || price === 0) {
+    return 2
+  }
+
+  return Math.min(10, Math.max(2, 3 - Math.floor(Math.log10(price))))
 }
 
 export function formatPrice(price) {
