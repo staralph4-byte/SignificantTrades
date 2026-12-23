@@ -2,6 +2,10 @@ import EventEmitter from 'eventemitter3'
 
 import store from '../store'
 
+const MAX_RECONNECTION_DELAY = 30000
+const RECONNECTION_JITTER = 0.1
+const TRADE_BATCH_DELAY = 75
+
 class Exchange extends EventEmitter {
   constructor(options) {
     super()
@@ -15,6 +19,8 @@ class Exchange extends EventEmitter {
     this.reconnectionDelay = 1000
 
     this._pair = []
+    this._tradeBuffer = []
+    this._tradeTimeout = null
 
     this.options = Object.assign(
       {
@@ -112,7 +118,10 @@ class Exchange extends EventEmitter {
 
   disconnect() {
     clearTimeout(this.reconnectionTimeout)
+    clearTimeout(this._tradeTimeout)
 
+    this._tradeTimeout = null
+    this._tradeBuffer = []
     this.shouldBeConnected = false
     this.price = null
     this.error = null
@@ -127,15 +136,19 @@ class Exchange extends EventEmitter {
       return
     }
 
-    console.log(`[${this.id}] schedule reconnection (${this.reconnectionDelay} ms)`)
+    // jitter spreads reconnections that would otherwise hit the API together,
+    // the stored delay stays un-jittered so the cap is exact
+    const delay = Math.round(this.reconnectionDelay * (1 + RECONNECTION_JITTER * (Math.random() * 2 - 1)))
+
+    console.log(`[${this.id}] schedule reconnection (${delay} ms)`)
 
     this.reconnectionTimeout = setTimeout(() => {
       if (!this.connected) {
         this.connect(true)
       }
-    }, this.reconnectionDelay)
+    }, delay)
 
-    this.reconnectionDelay *= 2
+    this.reconnectionDelay = Math.min(this.reconnectionDelay * 2, MAX_RECONNECTION_DELAY)
   }
 
   emitOpen(event) {
@@ -153,6 +166,28 @@ class Exchange extends EventEmitter {
     }
 
     this.price = trades[trades.length - 1].price
+
+    // hold trades and emit them as one batch, so a burst of socket
+    // messages costs one pass instead of one pass per message
+    for (let i = 0; i < trades.length; i++) {
+      this._tradeBuffer.push(trades[i])
+    }
+
+    if (!this._tradeTimeout) {
+      this._tradeTimeout = setTimeout(this.flushTrades.bind(this), TRADE_BATCH_DELAY)
+    }
+  }
+
+  flushTrades() {
+    clearTimeout(this._tradeTimeout)
+    this._tradeTimeout = null
+
+    if (!this._tradeBuffer.length) {
+      return
+    }
+
+    const trades = this._tradeBuffer
+    this._tradeBuffer = []
 
     this.emit('trades', trades)
   }
